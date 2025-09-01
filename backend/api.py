@@ -1,7 +1,10 @@
 from fastapi import FastAPI, File, UploadFile, Form
 from fastapi.responses import JSONResponse
-import os
+from pydantic import BaseModel
+import requests , os
 import shutil
+
+from pydantic import BaseModel
 
 # Local app imports
 from app.resume_parser import parse_resume
@@ -54,26 +57,62 @@ async def upload_resume(file: UploadFile = File(...)):
     return JSONResponse(content={"parsed_data": parsed_data})
 
 
-# ✅ Resume Match API (ONLY score, email handled in App Script)
+# # ✅ Resume Match API (ONLY score, email handled in App Script)
+# @app.post("/match_resume/")
+# async def match_resume(
+#     name: str = Form(...),
+#     email: str = Form(...),
+#     resume_text: str = Form(...),
+#     job_description: str = Form(...)
+# ):
+#     score = compute_match_score(resume_text, job_description)
+
+#     # Save to Google Sheet
+#     sheet = get_google_sheet()
+#     if sheet:
+#         try:
+#             sheet.append_row([name, email, job_description, score])
+#         except Exception as e:
+#             print("Sheet Append Error:", e)
+
+#     # Only return score
+#     return {"match_score": score}
+
+class ResumeRequest(BaseModel):
+    name: str
+    email: str
+    resume_link: str
+
 @app.post("/match_resume/")
-async def match_resume(
-    name: str = Form(...),
-    email: str = Form(...),
-    resume_text: str = Form(...),
-    job_description: str = Form(...)
-):
+async def match_resume(req: ResumeRequest):
+    # Download resume from Google Drive
+    file_id = req.resume_link.split("id=")[-1]
+    download_url = f"https://drive.google.com/uc?export=download&id={file_id}"
+    file_path = os.path.join(UPLOAD_DIR, f"{req.name}_resume.pdf")
+
+    r = requests.get(download_url)
+    with open(file_path, "wb") as f:
+        f.write(r.content)
+
+    # Parse resume
+    parsed_data = parse_resume(file_path)
+    resume_text = " ".join([
+        parsed_data.get("name", ""),
+        " ".join(parsed_data.get("education", [])),
+        " ".join(parsed_data.get("experience", [])),
+        " ".join(parsed_data.get("skills", []))
+    ])
+
+    # Hardcoded JD
+    job_description = """
+    We are looking for a Software Engineer with experience in Python,
+    Machine Learning, and SQL. Good communication skills are a must.
+    """
+
+    # Match score
     score = compute_match_score(resume_text, job_description)
 
-    # Save to Google Sheet
-    sheet = get_google_sheet()
-    if sheet:
-        try:
-            sheet.append_row([name, email, job_description, score])
-        except Exception as e:
-            print("Sheet Append Error:", e)
-
-    # Only return score
-    return {"match_score": score}
+    return {"name": req.name, "email": req.email, "match_score": score}
 
 
 # ✅ Interview Analysis API
